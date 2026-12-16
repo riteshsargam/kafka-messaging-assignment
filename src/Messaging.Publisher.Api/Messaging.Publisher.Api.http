@@ -1,0 +1,93 @@
+# Sample requests for the Publisher API (VS Code REST Client / Visual Studio .http support).
+# Start the API first: dotnet run --project src/Messaging.Publisher.Api --launch-profile http
+
+@baseUrl = http://localhost:5100
+
+### 1. Valid message -> 202 Accepted (body: messageId, topic, partition, offset, status)
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+X-Correlation-ID: demo-correlation-001
+
+{
+  "content": "Order 1234 has been placed",
+  "sender": "order-service"
+}
+
+### 2. Unicode content -> 202 Accepted (stored unchanged)
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+
+{
+  "content": "नमस्ते दुनिया 👋 — <b>bold</b> '; DROP TABLE Messages;--",
+  "sender": "unicode-tester"
+}
+
+### 3. Empty content -> 400 Bad Request (ValidationProblemDetails)
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+
+{
+  "content": "   ",
+  "sender": "order-service"
+}
+
+### 4. Missing sender -> 400 Bad Request
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+
+{
+  "content": "No sender"
+}
+
+### 5. Wrong field type -> 400 Bad Request
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+
+{
+  "content": 12345,
+  "sender": "order-service"
+}
+
+### 6. Malformed JSON -> 400 Bad Request
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+
+{ "content": "missing closing brace"
+
+### 7. Wrong content type -> 415 Unsupported Media Type
+POST {{baseUrl}}/api/messages
+Content-Type: text/plain
+
+hello
+
+### 8. Wrong HTTP method -> 405 Method Not Allowed
+GET {{baseUrl}}/api/messages
+
+### 9. Idempotent retry: send twice; the second response has the same messageId and "Idempotent-Replayed: true"
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+Idempotency-Key: order-1234-placed
+
+{
+  "content": "Order 1234 has been placed",
+  "sender": "order-service"
+}
+
+### 10. Same idempotency key, different payload -> 422 Unprocessable Entity
+POST {{baseUrl}}/api/messages
+Content-Type: application/json
+Idempotency-Key: order-1234-placed
+
+{
+  "content": "A different message",
+  "sender": "order-service"
+}
+
+### 11. Health check -> 200 Healthy when Kafka is reachable and the topic exists, otherwise 503
+GET {{baseUrl}}/health
+
+### 12. OpenAPI document (Development only); Swagger UI is at {{baseUrl}}/swagger
+GET {{baseUrl}}/openapi/v1.json
+
+# A message above the 4000-character limit returns 413; see scripts/Invoke-E2EScenarios.ps1,
+# which generates one, because it is impractical to paste here.
