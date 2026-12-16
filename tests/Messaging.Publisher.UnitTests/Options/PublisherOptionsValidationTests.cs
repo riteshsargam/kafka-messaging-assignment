@@ -64,6 +64,37 @@ public sealed class PublisherOptionsValidationTests
     }
 
     [Fact]
+    public void KafkaOptions_MessageTimeoutNotGreaterThanLinger_FailsValidation()
+    {
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            ["Kafka:Producer:MessageTimeoutMs"] = "1000",
+            ["Kafka:Producer:RequestTimeoutMs"] = "1000",
+            ["Kafka:Producer:LingerMs"] = "1000",
+        });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<KafkaOptions>>().Value);
+
+        var failure = Assert.Single(exception.Failures);
+        Assert.Contains("greater than Kafka:Producer:LingerMs", failure, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KafkaOptions_AdminRetryMaxDelayBelowInitialDelay_FailsValidation()
+    {
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            ["Kafka:Admin:RetryInitialDelayMs"] = "5000",
+            ["Kafka:Admin:RetryMaxDelayMs"] = "2000",
+        });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<KafkaOptions>>().Value);
+
+        var failure = Assert.Single(exception.Failures);
+        Assert.Contains("RetryMaxDelayMs", failure, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void MessageValidationOptions_MaxContentLengthAboveDatabaseColumn_FailsValidation()
     {
         using var provider = BuildProvider(new Dictionary<string, string?> { ["MessageValidation:MaxContentLength"] = "4001" });

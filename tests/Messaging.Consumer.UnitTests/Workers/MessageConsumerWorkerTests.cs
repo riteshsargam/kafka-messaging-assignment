@@ -100,7 +100,7 @@ public sealed class MessageConsumerWorkerTests
         using var worker = CreateWorker(FactoryReturning(consumer.Object).Object, pipeline.Object);
 
         await worker.StartAsync(CancellationToken.None);
-        await WaitUntilAsync(() => pipeline.Invocations.Count > 0);
+        await WaitUntilAsync(() => pipeline.Invocations.Any(i => i.Method.Name == nameof(IMessageHandlingPipeline.HandleAsync)));
         await worker.StopAsync(CancellationToken.None);
 
         Assert.Single(_logger.Collector.GetSnapshot(), r => r.Level == LogLevel.Warning && r.Message.Contains("does not exist yet", StringComparison.Ordinal));
