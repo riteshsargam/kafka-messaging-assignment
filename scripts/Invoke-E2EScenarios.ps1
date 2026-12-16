@@ -7,7 +7,7 @@
     Prerequisites: docker compose up -d, scripts/Initialize-LocalEnvironment.ps1 and dotnet build.
     The script resets the 'messages' topics, the consumer group and dbo.Messages in MessagesDb, starts the
     publisher and the consumer as separate processes, and simulates failures with docker stop/start and
-    process kills. It takes about 5 minutes.
+    process kills. It takes about 3 minutes.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts/Invoke-E2EScenarios.ps1
@@ -125,7 +125,8 @@ function Get-RowCount { return [int](Get-SqlScalar 'SELECT COUNT(*) FROM dbo.Mes
 function Invoke-KafkaTool([string] $Tool, [string[]] $Arguments) {
     $ErrorActionPreference = 'Continue'
     $output = docker exec $kafkaContainer "/opt/kafka/bin/$Tool" --bootstrap-server localhost:9092 @Arguments 2>&1
-    return (($output | ForEach-Object { "$_" } | Out-String).Trim())
+    # Windows PowerShell wraps stderr lines in ErrorRecords; an empty one would print as System.Management.Automation.RemoteException.
+    return (($output | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" } } | Out-String).Trim())
 }
 
 function Send-ToTopic([string[]] $Lines, [string] $TargetTopic = $topic) {
@@ -163,8 +164,13 @@ function Get-LogText([string] $Pattern) {
 }
 
 function Get-LogLines([string] $Pattern, [string] $Match, [int] $Last = 6) {
-    $lines = (Get-LogText $Pattern) -split "`r?`n" | Where-Object { $_ -match $Match }
+    $lines = Get-LogLineArray $Pattern | Where-Object { $_ -match $Match }
     return (($lines | Select-Object -Last $Last) -join "`n")
+}
+
+# The non-empty log lines; with -Skip set to an earlier count, only the lines logged since then.
+function Get-LogLineArray([string] $Pattern, [int] $Skip = 0) {
+    return @((Get-LogText $Pattern) -split "`r?`n" | Where-Object { $_ } | Select-Object -Skip $Skip)
 }
 
 function Start-App([string] $Name, [string] $Dll, [hashtable] $Environment) {
@@ -397,7 +403,7 @@ try {
     for ($i = 1; $i -le 3; $i++) { (Invoke-Api -Body (New-MessageBody "Published while the consumer is stopped $i" 'restart-test')) | Out-Null }
     Start-Sleep -Seconds 2
     $pendingLag = Get-ConsumerLag
-    Add-Code ("Lag while the consumer is stopped: $pendingLag`n`n" + (Get-GroupDescription))
+    Add-Code ("Lag while the consumer is stopped: $pendingLag`nA killed consumer cannot leave the group, so Kafka keeps listing it until its session timeout (10 s) expires.`n`n" + (Get-GroupDescription))
     Start-Consumer 'consumer'
     $restartStored = Wait-RowCount ($before + 3) 90
     Wait-Until { (Get-ConsumerLag) -eq 0 } 60 | Out-Null
@@ -418,13 +424,18 @@ try {
     Wait-Until { (Get-RowCount) -ge ($before + 50) } 60 | Out-Null
     Stop-App 'consumer'
     $atKill = Get-RowCount
+    $logMark = @(Get-LogLineArray 'consumer-*.log').Count
     Start-Consumer 'consumer'
     $burstStored = Wait-RowCount ($before + 500) 180
     Wait-Until { (Get-ConsumerLag) -eq 0 } 60 | Out-Null
     $total = Get-RowCount
     $distinctTotal = [int](Get-SqlScalar 'SELECT COUNT(DISTINCT MessageId) FROM dbo.Messages')
-    Add-Code ("Rows before the burst: $before`nRows when the process was killed: $atKill`nRows after the restart: $total (distinct MessageIds: $distinctTotal)`n`n" + (Get-LogLines 'consumer-*.log' 'duplicate skipped' 3))
-    Add-Result 'INT-13, CON-16' 'Kill during burst' ($burstStored -and $total -eq ($before + 500) -and $distinctTotal -eq $total) 'Every burst message was stored exactly once; messages redelivered after the kill were detected as duplicates'
+    # Only the restarted process: the CON-08 duplicate is in the same log.
+    $redelivered = @(Get-LogLineArray 'consumer-*.log' $logMark | Where-Object { $_ -match 'duplicate skipped' })
+    $redeliveredText = if ($redelivered.Count -gt 0) { ($redelivered | Select-Object -Last 3) -join "`n" } else { '(none: no message had been stored without its offset being committed when the process was killed)' }
+    $redeliveryDetail = if ($redelivered.Count -gt 0) { "the $($redelivered.Count) message(s) stored but not yet committed at the kill were redelivered and skipped as duplicates" } else { 'no stored message was waiting for its offset commit at the kill, so nothing was redelivered' }
+    Add-Code ("Rows before the burst: $before`nRows when the process was killed: $atKill`nRows after the restart: $total (distinct MessageIds: $distinctTotal)`nDuplicates skipped by the restarted consumer: $($redelivered.Count)`n`n$redeliveredText")
+    Add-Result 'INT-13, CON-16' 'Kill during burst' ($burstStored -and $total -eq ($before + 500) -and $distinctTotal -eq $total) "Every burst message was stored exactly once; $redeliveryDetail"
 
     # -------------------------------------------------------------- scale out
     Write-Step 'Two consumer instances'
@@ -445,8 +456,10 @@ try {
     $secondStored = ([regex]::Matches((Get-LogText 'consumer2-*.log'), 'Stored message')).Count
     Stop-App 'consumer2'
     Wait-Until { (Get-GroupMemberCount) -eq 1 } 60 | Out-Null
+    # The member count drops before the rebalance has finished; wait until the remaining instance owns all three partitions.
+    $tookOver = Wait-Until { (Invoke-KafkaTool 'kafka-consumer-groups.sh' @('--describe', '--group', $group, '--members', '--verbose')) -match 'messaging-consumer\s+3\s+\S*\(0,1,2\)' } 60
     Add-Code ("Partitions used by the 30 messages: $(($scalePartitions.Keys | Sort-Object) -join ', ')`nMessages stored by the second instance: $secondStored`n`nAfter the second instance stopped:`n" + (Invoke-KafkaTool 'kafka-consumer-groups.sh' @('--describe', '--group', $group, '--members', '--verbose')))
-    Add-Result 'CON-19, INT-11' 'Partitions shared' ($scaledStored -and $members -match '#PARTITIONS' -and $scalePartitions.Count -eq 3 -and $secondStored -gt 0 -and [int](Get-SqlScalar 'SELECT COUNT(DISTINCT MessageId) FROM dbo.Messages') -eq (Get-RowCount)) 'Both instances owned partitions and stored messages; each message was stored once; the remaining instance took over all partitions'
+    Add-Result 'CON-19, INT-11' 'Partitions shared' ($scaledStored -and $members -match '#PARTITIONS' -and $scalePartitions.Count -eq 3 -and $secondStored -gt 0 -and $tookOver -and [int](Get-SqlScalar 'SELECT COUNT(DISTINCT MessageId) FROM dbo.Messages') -eq (Get-RowCount)) 'Both instances owned partitions and stored messages; each message was stored once; the remaining instance took over all partitions'
 
     # -------------------------------------------------------------- offset reset
     Write-Step 'Offset reset'
@@ -456,11 +469,21 @@ try {
     $before = Get-RowCount
     Invoke-KafkaTool 'kafka-consumer-groups.sh' @('--reset-offsets', '--to-earliest', '--group', $group, '--topic', $topic, '--execute') | Out-Null
     Add-Code ("After kafka-consumer-groups --reset-offsets --to-earliest --execute (consumer stopped):`n" + (Get-GroupDescription))
+    $toReprocess = Get-ConsumerLag
+    $logMark = @(Get-LogLineArray 'consumer-*.log').Count
     Start-Consumer 'consumer'
     $drained = Wait-Until { (Get-ConsumerLag) -eq 0 } 180
     $after = Get-RowCount
-    Add-Code ("Rows before the reset: $before`nRows after reprocessing every message again: $after`n`n" + (Get-LogLines 'consumer-*.log' 'Consumer heartbeat' 1))
-    Add-Result 'INT-10' 'Reprocessing is idempotent' ($drained -and $after -eq $before) 'All messages were consumed again; the row count did not change'
+    # The heartbeat counters cover only the restarted process, so a heartbeat logged after the backlog drained shows
+    # what the reprocessing did. The first one comes HeartbeatIntervalSeconds (15) after the start.
+    $drainedHeartbeat = "3 assigned partition\(s\), lag (?:$topic\[\d+\]=0(?:, |; )){3}stored=(\d+), duplicates=(\d+), deadLettered=(\d+),"
+    Wait-Until { @(Get-LogLineArray 'consumer-*.log' $logMark) -match $drainedHeartbeat } 60 | Out-Null
+    $heartbeat = @(Get-LogLineArray 'consumer-*.log' $logMark) -match $drainedHeartbeat | Select-Object -First 1
+    $storedAgain = $null; $duplicates = $null; $deadLettered = $null
+    if ($heartbeat -and $heartbeat -match $drainedHeartbeat) { $storedAgain = [int] $Matches[1]; $duplicates = [int] $Matches[2]; $deadLettered = [int] $Matches[3] }
+    if (-not $heartbeat) { $heartbeat = '(the restarted consumer logged no heartbeat with lag 0 within 60 seconds)' }
+    Add-Code ("Rows before the reset: $before`nRows after reprocessing every message again: $after`nRecords to reprocess (lag after the reset): $toReprocess`n`nFirst heartbeat of the restarted consumer after the backlog drained (its counters cover only this process):`n$heartbeat")
+    Add-Result 'INT-10' 'Reprocessing is idempotent' ($drained -and $after -eq $before -and $storedAgain -eq 0 -and ($duplicates + $deadLettered) -eq $toReprocess) "The restarted consumer read all $toReprocess records again: $duplicates duplicates skipped, $deadLettered poison messages dead-lettered again, $storedAgain stored; rows before and after: $before and $after"
 
     # -------------------------------------------------------------- final state
     Add-Section 'FINAL' 'Final state'

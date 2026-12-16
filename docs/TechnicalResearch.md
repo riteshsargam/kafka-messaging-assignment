@@ -217,7 +217,7 @@ Why retention matters in practice: suppose a bug in a fraud-scoring service mis-
 | Setting | Value | Effect |
 |---|---|---|
 | `acks` and `enable.idempotence` | `all` and `true` | Producer retries can't lose, duplicate or reorder a message |
-| `message.timeout.ms` | 10,000 | When Kafka is down, the API answers 503 after 10 s (10,027 ms in the E2E run) |
+| `message.timeout.ms` | 10,000 | When Kafka is down, the API answers 503 after 10 s (10,014 ms in the E2E run) |
 | `enable.auto.commit` and `enable.auto.offset.store` | both `false` | The code commits offsets, and only after the database work |
 | `auto.offset.reset` | `earliest` | A new consumer group starts with the oldest retained record |
 | Retention | 7 days for `messages`, 14 days for `messages.dlt` | The consumer can be offline for days without losing anything |
@@ -240,11 +240,13 @@ Suppose the consumer crashes after the INSERT but before the commit:
 The E2E run tested this twice:
 
 * **Process killed during a burst (INT-13):** the consumer was killed with `Stop-Process -Force` while 500 messages
-  were arriving. After the restart the table had 532 rows with 532 distinct message IDs, and the redelivered
-  messages were logged as duplicates.
+  were arriving. After the restart the table had 532 rows with 532 distinct message IDs. The one message that had
+  been stored but not yet committed when the process died was redelivered and logged as a duplicate. Where the kill
+  lands is random, so other runs may have no redelivery at all.
 * **Full reprocessing (INT-10):** the consumer group was reset to the earliest offset, so all 565 records in the
-  topic were consumed again (they include 2 poison messages and a deliberate duplicate). The table had 562 rows
-  before and after.
+  topic were consumed again (they include 2 poison messages and a deliberate duplicate). The restarted consumer's
+  heartbeat counted 563 duplicates skipped, 2 poison messages dead-lettered again and 0 rows stored. The table had
+  562 rows before and after.
 
 ### Topics, partitions, offsets and consumer groups in Kafka
 
