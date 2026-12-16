@@ -20,7 +20,8 @@ flowchart LR
 More detail: [docs/Architecture.md](docs/Architecture.md) (design and diagrams) ·
 [docs/TestCases.md](docs/TestCases.md) (test cases with results) ·
 [docs/evidence/E2E-Scenarios.md](docs/evidence/E2E-Scenarios.md) (end-to-end evidence and logs) ·
-[docs/Concepts.md](docs/Concepts.md) (Kafka, brokers, databases, caching, search engines).
+[docs/Concepts.md](docs/Concepts.md) (Kafka, brokers, databases, caching, search engines) ·
+[docs/TechnicalResearch.md](docs/TechnicalResearch.md) (research document: Kafka vs RabbitMQ, databases, Redis, Elasticsearch).
 
 ---
 
@@ -63,7 +64,8 @@ More detail: [docs/Architecture.md](docs/Architecture.md) (design and diagrams) 
 │   ├── Invoke-E2EScenarios.ps1          # End-to-end and failure scenarios against the real apps; writes evidence
 │   ├── Invoke-SoakTest.ps1              # Continuous traffic for a fixed time (NFT-04); writes evidence
 │   └── Export-TestResults.ps1           # Converts the TRX files of a test run into docs/evidence/Test-Results.md
-├── docs/                             # Architecture, concepts, test cases, coverage, evidence
+├── docs/                             # Architecture, concepts, research document, test cases, coverage, evidence
+├── postman/                          # Postman collection: requests plus automated tests for the API (Newman)
 ├── docker-compose.yml                # Kafka (KRaft), SQL Server, database initialization, optional Kafka UI
 ├── .env.example                      # Template for the git-ignored .env (passwords, ports)
 ├── Directory.Build.props / Directory.Packages.props   # Shared build settings, central package versions
@@ -77,7 +79,7 @@ More detail: [docs/Architecture.md](docs/Architecture.md) (design and diagrams) 
 | .NET SDK | 10.0.100 or later | `dotnet --list-sdks`; `global.json` allows any 10.0 feature band |
 | Docker Desktop / Docker Engine | 24+ with Linux containers | ~5 GB free memory (SQL Server needs 2 GB); Compose v2 (`docker compose`) |
 | PowerShell | Windows PowerShell 5.1 or PowerShell 7 | For the helper scripts (on Linux/macOS use `pwsh`) |
-| Optional | VS Code REST Client / Visual Studio, Kafka UI, SSMS or the VS Code MSSQL extension | |
+| Optional | VS Code REST Client / Visual Studio, Postman or Node.js (for Newman), Kafka UI, SSMS or the VS Code MSSQL extension | |
 
 NuGet packages (versions in [Directory.Packages.props](Directory.Packages.props)): Confluent.Kafka 2.16,
 Microsoft.EntityFrameworkCore.SqlServer 10.0, Serilog.AspNetCore 10, Microsoft.Extensions.Caching.Hybrid,
@@ -95,10 +97,10 @@ powershell -ExecutionPolicy Bypass -File scripts/Initialize-LocalEnvironment.ps1
 docker compose up -d
 docker compose logs db-init          # ends with "Database initialization complete."
 
-# 3. Build and run (two terminals)
+# 3. Build once, then run the two applications (two terminals; see section 6 for why --no-build)
 dotnet build
-dotnet run --project src/Messaging.Consumer.Worker
-dotnet run --project src/Messaging.Publisher.Api --launch-profile http
+dotnet run --no-build --project src/Messaging.Consumer.Worker
+dotnet run --no-build --project src/Messaging.Publisher.Api --launch-profile http
 
 # 4. Publish a message (PowerShell)
 Invoke-RestMethod -Method Post -Uri http://localhost:5100/api/messages -ContentType 'application/json' `
@@ -167,13 +169,19 @@ message contract (`MessageContractLimits`), so the API never accepts a message t
 
 | | Command | URL / notes |
 |---|---|---|
-| Publisher | `dotnet run --project src/Messaging.Publisher.Api --launch-profile http` | <http://localhost:5100> (`https` profile: <https://localhost:7100>, needs `dotnet dev-certs https --trust`) |
-| Consumer | `dotnet run --project src/Messaging.Consumer.Worker` | Development environment: reads the connection string from user secrets |
+| Publisher | `dotnet run --no-build --project src/Messaging.Publisher.Api --launch-profile http` | <http://localhost:5100> (`https` profile: <https://localhost:7100>, needs `dotnet dev-certs https --trust`) |
+| Consumer | `dotnet run --no-build --project src/Messaging.Consumer.Worker` | Development environment: reads the connection string from user secrets |
 | Second consumer | Run the same command in another terminal | Both instances share the 3 partitions (see section 10) |
+
+Run `dotnet build` first, and again after every code change, pull or commit (the assembly version contains the
+git commit, so a new commit rebuilds every project). Without `--no-build`, two `dotnet run` commands started at the
+same time both compile the shared `Messaging.Contracts` project, and one of them fails with error CS2012 ("being
+used by another process").
 
 Start order does not matter. The publisher starts while Kafka is down and creates the topic once it can reach
 Kafka. The consumer waits for the topic and creates the dead-letter topic. In Development, logs go to the console
-and to `logs/publisher-YYYYMMDD.log` and `logs/consumer-YYYYMMDD.log` (relative to the working directory). Stop
+and to `logs/publisher-YYYYMMDD.log` and `logs/consumer-YYYYMMDD.log`, relative to the working directory; with
+`dotnet run --project` that is the project folder (for example `src/Messaging.Consumer.Worker/logs/`). Stop
 an application with **Ctrl+C**: the consumer finishes its current message, commits it and leaves the group.
 
 **Secrets:** the consumer's connection string is not stored in any tracked file. Supply it with user secrets (done
@@ -252,6 +260,12 @@ Returns 200 `Healthy` when Kafka is reachable and the topic exists, otherwise 50
 
 ### Sample requests
 
+* [postman/KafkaMessaging.postman_collection.json](postman/KafkaMessaging.postman_collection.json): a Postman
+  collection with 22 requests in 4 folders (health and OpenAPI, valid messages, invalid requests, `Idempotency-Key`)
+  and 60 automated assertions, including a collection-level check that every error is problem details with a
+  correlation ID. In Postman: **Import** the file, then **Run collection** (keep the folder order). From the command
+  line, with Node.js: `npx newman run postman/KafkaMessaging.postman_collection.json` (Windows PowerShell:
+  `npx.cmd`). The URL is the `baseUrl` collection variable (`http://localhost:5100`). A run publishes 10 messages.
 * [src/Messaging.Publisher.Api/Messaging.Publisher.Api.http](src/Messaging.Publisher.Api/Messaging.Publisher.Api.http)
   covers every status code (VS Code REST Client or Visual Studio).
 * Swagger UI at `/swagger` and the OpenAPI document at `/openapi/v1.json` (Development).
@@ -395,6 +409,7 @@ these scenarios and records the results (section 11).
 | Everything | `dotnet test KafkaMessaging.slnx` | Docker | All of the above (about 4 minutes; the first run also pulls images) |
 | End-to-end scenarios with real processes | `powershell -ExecutionPolicy Bypass -File scripts/Invoke-E2EScenarios.ps1` | `docker compose up -d`, `dotnet build`, no publisher or consumer running | Deletes and recreates the topics and empties `dbo.Messages` in the compose environment, then writes [docs/evidence/E2E-Scenarios.md](docs/evidence/E2E-Scenarios.md) and copies the logs (about 3 minutes) |
 | Soak test (NFT-04) | `powershell -ExecutionPolicy Bypass -File scripts/Invoke-SoakTest.ps1` | `docker compose up -d`, `dotnet build`, no publisher or consumer running | Continuous traffic for 10 minutes (`-DurationMinutes 2` for a short run); writes [docs/evidence/Soak-Test.md](docs/evidence/Soak-Test.md) |
+| Postman collection (API) | `npx newman run postman/KafkaMessaging.postman_collection.json` | `docker compose up -d`, the publisher running, Node.js | Status codes, response bodies, headers and problem details of every documented request (section 7) |
 | Coverage and per-test results | see below | Docker | Writes [docs/coverage/SummaryGithub.md](docs/coverage/SummaryGithub.md) and [docs/evidence/Test-Results.md](docs/evidence/Test-Results.md) |
 
 ```powershell
@@ -426,8 +441,9 @@ case IDs to automated tests, with the results, is in [docs/TestCases.md](docs/Te
 | Test case documentation (expected, actual, pass/fail) | [docs/TestCases.md](docs/TestCases.md) |
 | Test results and coverage report | [docs/TestCases.md](docs/TestCases.md#test-run-summary), [docs/evidence/Test-Results.md](docs/evidence/Test-Results.md) (every automated test with its outcome), [docs/coverage/](docs/coverage/) |
 | docker-compose (Kafka KRaft, SQL Server, Kafka UI) | [docker-compose.yml](docker-compose.yml) |
-| Sample requests | [Messaging.Publisher.Api.http](src/Messaging.Publisher.Api/Messaging.Publisher.Api.http), Swagger UI |
+| Sample requests and Postman collection for API testing | [postman/KafkaMessaging.postman_collection.json](postman/KafkaMessaging.postman_collection.json), [Messaging.Publisher.Api.http](src/Messaging.Publisher.Api/Messaging.Publisher.Api.http), Swagger UI |
 | Architecture and sequence diagrams | [docs/Architecture.md](docs/Architecture.md) |
+| Technical research document (Kafka vs RabbitMQ, database fundamentals and selection, Redis, Elasticsearch) | [docs/TechnicalResearch.md](docs/TechnicalResearch.md) |
 | Concept document (Task 4) | [docs/Concepts.md](docs/Concepts.md) |
 | Configuration templates without secrets | [.env.example](.env.example), [appsettings.Example.json](src/Messaging.Consumer.Worker/appsettings.Example.json) |
 
@@ -436,6 +452,7 @@ case IDs to automated tests, with the results, is in [docs/TestCases.md](docs/Te
 | Symptom | Cause and fix |
 |---|---|
 | `running scripts is disabled on this system` | Windows execution policy: run scripts with `powershell -ExecutionPolicy Bypass -File ...` (affects only that process) |
+| `error CS2012: Cannot open '...Messaging.Contracts.dll' for writing` | Two `dotnet run` commands built at the same time. Run `dotnet build`, then start the apps with `dotnet run --no-build` (section 6) |
 | `docker compose up` fails with "Set MSSQL_SA_PASSWORD in .env" | Create `.env` (`Initialize-LocalEnvironment.ps1` or copy `.env.example`) |
 | SQL Server container exits immediately | Password does not meet the SQL Server policy (8+ characters from 3 of 4 classes), or Docker has less than 2 GB of memory. `docker logs kafka-messaging-sqlserver` |
 | Login fails after changing passwords in `.env` | The `sa` password is stored in the data volume: `docker compose down -v`, then `docker compose up -d` (deletes the data) |

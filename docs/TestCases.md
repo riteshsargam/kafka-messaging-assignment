@@ -27,6 +27,7 @@ Test class abbreviations: **Validator** = `PublishMessageRequestValidatorTests`,
 | **Total automated** | | **265** | **265** | **0** | |
 | E2E scenarios with real processes | `scripts/Invoke-E2EScenarios.ps1` | 15 scenarios | 15 ([evidence](evidence/E2E-Scenarios.md)) | 0 | 2.8 min |
 | Soak test (NFT-04) | `scripts/Invoke-SoakTest.ps1` | 1 | 1 ([evidence](evidence/Soak-Test.md)) | 0 | 10 min |
+| API tests with Postman (Newman) | [`postman/KafkaMessaging.postman_collection.json`](../postman/KafkaMessaging.postman_collection.json) | 22 requests, 60 assertions | 60 assertions | 0 | 2.5 s |
 
 Durations as reported by `dotnet test` for the final run on 2026-12-16; every individual test with its outcome is
 listed in [evidence/Test-Results.md](evidence/Test-Results.md). All 36 P1 (critical) test cases pass. Line coverage
@@ -41,6 +42,7 @@ docker compose up -d; dotnet build
 powershell -ExecutionPolicy Bypass -File scripts/Invoke-E2EScenarios.ps1   # E2E scenarios with real processes
 powershell -ExecutionPolicy Bypass -File scripts/Invoke-SoakTest.ps1       # soak test
 powershell -ExecutionPolicy Bypass -File scripts/Export-TestResults.ps1    # after dotnet test --logger trx: evidence/Test-Results.md
+npx newman run postman/KafkaMessaging.postman_collection.json              # Postman collection (publisher running; npx.cmd in Windows PowerShell)
 ```
 
 ### Preconditions, steps and test data per level

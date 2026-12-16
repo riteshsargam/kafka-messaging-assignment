@@ -1,7 +1,8 @@
 # Concepts: Kafka, message brokers, databases, caching and search engines
 
 This document covers the theory behind the assignment (Task 4) and links each concept to where it is used in
-this solution.
+this solution. The detailed research document for sections 3.1–3.6 (Kafka vs RabbitMQ, database fundamentals and
+selection, Redis, Elasticsearch, Redis vs Elasticsearch) is [TechnicalResearch.md](TechnicalResearch.md).
 
 ---
 
