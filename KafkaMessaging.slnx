@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Messaging.Consumer.Worker/Messaging.Consumer.Worker.csproj" />
+    <Project Path="src/Messaging.Contracts/Messaging.Contracts.csproj" />
+    <Project Path="src/Messaging.Publisher.Api/Messaging.Publisher.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Messaging.Consumer.UnitTests/Messaging.Consumer.UnitTests.csproj" />
+    <Project Path="tests/Messaging.IntegrationTests/Messaging.IntegrationTests.csproj" />
+    <Project Path="tests/Messaging.Publisher.UnitTests/Messaging.Publisher.UnitTests.csproj" />
+  </Folder>
+</Solution>

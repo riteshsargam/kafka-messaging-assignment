@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Messaging.Contracts</RootNamespace>
+    <Description>Wire contract (Kafka message format) shared by the publisher and the consumer.</Description>
+  </PropertyGroup>
+
+</Project>
