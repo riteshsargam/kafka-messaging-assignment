@@ -3,6 +3,7 @@ using Messaging.Publisher.Api.Extensions;
 using Messaging.Publisher.Api.Health;
 using Messaging.Publisher.Api.Logging;
 using Messaging.Publisher.Api.Middleware;
+using Messaging.Publisher.Api.OpenApi;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Serilog;
 
@@ -12,7 +13,7 @@ builder.Services.AddSerilog((services, loggerConfiguration) =>
     loggerConfiguration.ConfigurePublisherLogging(services.GetRequiredService<IConfiguration>()));
 
 builder.Services.AddControllers();
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options => options.AddOperationTransformer<PublishMessageOperationTransformer>());
 builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
         context.ProblemDetails.Extensions["correlationId"] = context.HttpContext.GetCorrelationId());

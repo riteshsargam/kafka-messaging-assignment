@@ -6,6 +6,7 @@ using Messaging.Contracts;
 using Messaging.Publisher.Api.Kafka;
 using Messaging.Publisher.UnitTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Moq;
 
@@ -326,12 +327,7 @@ public sealed class MessagesApiTests(PublisherApiFactory factory) : IClassFixtur
     [Fact]
     public async Task GetOpenApiDocument_InDevelopment_DescribesMessagesEndpoint()
     {
-        using var developmentFactory = factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Development");
-            builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["FileLogging:Enabled"] = "false" }));
-        });
+        using var developmentFactory = CreateDevelopmentFactory();
         using var client = developmentFactory.CreateClient();
 
         using var response = await client.GetAsync("/openapi/v1.json");
@@ -341,6 +337,39 @@ public sealed class MessagesApiTests(PublisherApiFactory factory) : IClassFixtur
         Assert.Contains("/api/messages", document, StringComparison.Ordinal);
         Assert.Contains("\"202\"", document, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task GetOpenApiDocument_PublishOperation_DescribesRequiredExampleBodyAndBothHeaders()
+    {
+        using var developmentFactory = CreateDevelopmentFactory();
+        using var client = developmentFactory.CreateClient();
+
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+
+        var operation = document.RootElement.GetProperty("paths").GetProperty(Endpoint).GetProperty("post");
+        var body = operation.GetProperty("requestBody");
+        Assert.True(body.GetProperty("required").GetBoolean());
+        Assert.Equal("The message to publish.", body.GetProperty("description").GetString());
+        var schema = body.GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        Assert.Equal("#/components/schemas/PublishMessageRequest", schema.GetProperty("$ref").GetString());
+        var properties = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("PublishMessageRequest").GetProperty("properties");
+        Assert.Equal("Order 1234 has been placed", properties.GetProperty("content").GetProperty("examples")[0].GetString());
+        Assert.Equal("order-service", properties.GetProperty("sender").GetProperty("examples")[0].GetString());
+        var headers = operation.GetProperty("parameters").EnumerateArray()
+            .Where(parameter => parameter.GetProperty("in").GetString() == "header")
+            .ToDictionary(parameter => parameter.GetProperty("name").GetString()!, parameter => parameter.GetProperty("description").GetString());
+        Assert.Contains("original result", headers["Idempotency-Key"], StringComparison.Ordinal);
+        Assert.Contains("generated when missing", headers["X-Correlation-ID"], StringComparison.Ordinal);
+    }
+
+    private WebApplicationFactory<Program> CreateDevelopmentFactory() =>
+        factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["FileLogging:Enabled"] = "false" }));
+        });
 
     private HttpClient CreateClient()
     {

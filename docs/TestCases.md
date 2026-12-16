@@ -20,18 +20,18 @@ Test class abbreviations: **Validator** = `PublishMessageRequestValidatorTests`,
 
 | Suite | Project | Tests | Passed | Failed | Duration |
 |---|---|---|---|---|---|
-| Publisher unit + in-memory API | `Messaging.Publisher.UnitTests` | 98 | 98 | 0 | 3 s |
+| Publisher unit + in-memory API | `Messaging.Publisher.UnitTests` | 99 | 99 | 0 | 2 s |
 | Consumer unit | `Messaging.Consumer.UnitTests` | 94 | 94 | 0 | 1 s |
-| Integration + end-to-end (Testcontainers: Kafka 3.9 KRaft, SQL Server 2022) | `Messaging.IntegrationTests` (`Category=Integration`) | 71 | 71 | 0 | 3.0 min (with the secret scan) |
+| Integration + end-to-end (Testcontainers: Kafka 3.9 KRaft, SQL Server 2022) | `Messaging.IntegrationTests` (`Category=Integration`) | 71 | 71 | 0 | 3.1 min (with the secret scan) |
 | Secret scanning | `Messaging.IntegrationTests` (`Category=Security`) | 2 | 2 | 0 | |
-| **Total automated** | | **265** | **265** | **0** | |
+| **Total automated** | | **266** | **266** | **0** | |
 | E2E scenarios with real processes | `scripts/Invoke-E2EScenarios.ps1` | 15 scenarios | 15 ([evidence](evidence/E2E-Scenarios.md)) | 0 | 2.8 min |
 | Soak test (NFT-04) | `scripts/Invoke-SoakTest.ps1` | 1 | 1 ([evidence](evidence/Soak-Test.md)) | 0 | 10 min |
 | API tests with Postman (Newman) | [`postman/KafkaMessaging.postman_collection.json`](../postman/KafkaMessaging.postman_collection.json) | 22 requests, 60 assertions | 60 assertions | 0 | 2.5 s |
 
 Durations as reported by `dotnet test` for the final run on 2026-12-16; every individual test with its outcome is
 listed in [evidence/Test-Results.md](evidence/Test-Results.md). All 36 P1 (critical) test cases pass. Line coverage
-is 91.2% (see [Coverage](#coverage)).
+is 91.3% (see [Coverage](#coverage)).
 
 Execution steps:
 
@@ -67,7 +67,7 @@ npx newman run postman/KafkaMessaging.postman_collection.json              # Pos
 | PUB-05 | Topic validation | Published to the configured topic | U, I | P1 | KafkaPub.PublishAsync_ValidMessage_ProducesToConfiguredTopicAndReturnsPosition (topic `orders.messages` from options); PubKafka tests (unique topic per test from configuration) | Records are only on the configured topic | PASS |
 | PUB-06 | Multiple messages (sequential) | All 202, unique IDs, all on the topic | I, E2E | P1 | Api.PostMessage_MultipleSequentialRequests_AllAcceptedWithUniqueIds (20); PubKafka.PostMessages_RealKafka_… (5 records verified); E2E (20 messages) | All accepted; IDs distinct; every message on the topic and in the database | PASS |
 | PUB-07 | Message larger than the limit | 413; nothing published | U, I, E2E | P1 | Validator.Validate_ContentOneCharacterAboveLimit_ReturnsPayloadTooLarge; Api.PostMessage_ContentAboveConfiguredLimit_Returns413; Api.PostMessage_SerializedMessageAboveKafkaLimit_Returns413; KafkaPub.PublishAsync_SerializedMessageAboveLimit_ThrowsWithoutProducing; KafkaPub.PublishAsync_BrokerRejectsSize_ThrowsMessageTooLargeException; E2E (4001 characters, 70 KB body) | 413 "Message too large" (content above 4000 characters) and "Request body too large" (Kestrel, above 64 KB); producer not called | PASS |
-| PUB-08 | API response codes and bodies | Codes as documented; ProblemDetails; no stack traces | I, E2E | P1 | All Api tests assert status and `application/problem+json`; Api.PostMessage_UnexpectedException_Returns500WithoutInternalDetails; Map.Map_* (4 tests); E2E | 202/400/405/413/415/422/500/503 as documented; every error has `type`, `title`, `status`, `traceId`, `correlationId`; no stack traces | PASS |
+| PUB-08 | API response codes and bodies | Codes as documented; ProblemDetails; no stack traces | I, E2E | P1 | All Api tests assert status and `application/problem+json`; Api.PostMessage_UnexpectedException_Returns500WithoutInternalDetails; Map.Map_* (4 tests); Api.GetOpenApiDocument_PublishOperation_DescribesRequiredExampleBodyAndBothHeaders; E2E | 202/400/405/413/415/422/500/503 as documented; every error has `type`, `title`, `status`, `traceId`, `correlationId`; no stack traces; the OpenAPI document marks the body as required, gives a valid example and describes both optional headers | PASS |
 | PUB-09 | Size boundary | At the limit → 202; limit + 1 → 413 | U, I, E2E | P2 | Validator.Validate_ContentAtConfiguredLimit_ReturnsSuccess / …OneCharacterAboveLimit…; Api.PostMessage_ContentExactlyAtConfiguredLimit_Returns202; E2E | 4000 → 202 (stored in full), 4001 → 413 | PASS |
 | PUB-10 | Unsupported content type | 415 | I, E2E | P3 | Api.PostMessage_NonJsonContentType_Returns415 (text/plain, application/xml); E2E | 415 | PASS |
 | PUB-11 | Wrong HTTP method | 405 | I, E2E | P3 | Api.Messages_UnsupportedHttpMethod_Returns405 (GET, PUT, DELETE); E2E | 405 with ProblemDetails | PASS |
@@ -176,10 +176,10 @@ Generated with coverlet and ReportGenerator from the final full run (all three t
 
 | Assembly | Line coverage |
 |---|---|
-| `Messaging.Publisher.Api` | 92.2% |
-| `Messaging.Consumer.Worker` | 90.5% |
+| `Messaging.Publisher.Api` | 92.5% |
+| `Messaging.Consumer.Worker` | 90.3% |
 | `Messaging.Contracts` | 100% |
-| **Total** | **91.2%** (1434 of 1571 lines; branch coverage 78.4%, method coverage 97.4%) |
+| **Total** | **91.3%** (1471 of 1611 lines; branch coverage 78.6%, method coverage 97.4%) |
 
 The validation and processing logic is fully covered (100% line coverage): `PublishMessageRequestValidator`,
 `MessagePublishingService`, `HybridCacheIdempotencyStore`, `MessageValidator`, `MessageProcessor`,
@@ -187,6 +187,6 @@ The validation and processing logic is fully covered (100% line coverage): `Publ
 and `MessageRepository`. The lowest values are in start-up and infrastructure wiring that the end-to-end scripts
 exercise but the in-process tests do not: the consumer's `LoggingSetup` (0%; the integration tests host the worker
 with a test logger instead of the Serilog setup from `Program`, which the E2E and soak runs use), the consumer's
-`KafkaClientFactory` (57.8%, the librdkafka log and error callbacks) and the publisher's
+`KafkaClientFactory` (60.5%, the librdkafka log and error callbacks) and the publisher's
 `TopicInitializationService` (73.8%; the first failed attempt is tested, repeated failures and a shutdown during
 the retry delay are not).

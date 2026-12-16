@@ -268,7 +268,8 @@ Returns 200 `Healthy` when Kafka is reachable and the topic exists, otherwise 50
   `npx.cmd`). The URL is the `baseUrl` collection variable (`http://localhost:5100`). A run publishes 10 messages.
 * [src/Messaging.Publisher.Api/Messaging.Publisher.Api.http](src/Messaging.Publisher.Api/Messaging.Publisher.Api.http)
   covers every status code (VS Code REST Client or Visual Studio).
-* Swagger UI at `/swagger` and the OpenAPI document at `/openapi/v1.json` (Development).
+* Swagger UI at `/swagger` and the OpenAPI document at `/openapi/v1.json` (Development). **Try it out** pre-fills a
+  valid example body and offers the optional `Idempotency-Key` and `X-Correlation-ID` headers.
 * curl (bash):
 
 ```bash
