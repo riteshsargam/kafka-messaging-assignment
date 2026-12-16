@@ -17,7 +17,7 @@ public sealed partial class RepositorySecretsTests
         var offenders = new List<string>();
         foreach (var file in RepositoryFiles().Where(f => !IsTestCode(f)))
         {
-            foreach (Match match in PasswordAssignment().Matches(File.ReadAllText(file)))
+            foreach (Match match in PasswordAssignment().Matches(ReadShared(file)))
             {
                 var value = match.Groups["value"].Value;
                 if (!IsPlaceholder(value))
@@ -51,11 +51,23 @@ public sealed partial class RepositorySecretsTests
 
         var leaks = RepositoryFiles()
             .Concat(logFiles)
-            .Where(file => secrets.Any(secret => File.ReadAllText(file).Contains(secret, StringComparison.Ordinal)))
+            .Where(file =>
+            {
+                var text = ReadShared(file);
+                return secrets.Any(secret => text.Contains(secret, StringComparison.Ordinal));
+            })
             .Select(file => Path.GetRelativePath(RepositoryPaths.Root, file))
             .ToList();
 
         Assert.Empty(leaks);
+    }
+
+    private static string ReadShared(string file)
+    {
+        // Running applications keep their log files open for writing.
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     private static IEnumerable<string> RepositoryFiles()

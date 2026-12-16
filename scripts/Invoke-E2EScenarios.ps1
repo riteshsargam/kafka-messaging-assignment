@@ -223,6 +223,11 @@ function Wait-RowCount([int] $Expected, [int] $TimeoutSeconds = 90) { return (Wa
 Write-Step 'Preparing the environment'
 if (-not (Test-Path $publisherDll) -or -not (Test-Path $consumerDll)) { throw "Build the solution first (dotnet build -c $Configuration)." }
 if (-not (Wait-ContainerHealthy $kafkaContainer 5) -or -not (Wait-ContainerHealthy $sqlContainer 5)) { throw 'Start the environment first: docker compose up -d' }
+# Instances started by hand would share the port and the consumer group with the instances this script starts.
+$apiInUse = $false
+try { $apiInUse = (Invoke-Api -Method GET -Path '/health').Status -gt 0 } catch { }
+if ($apiInUse) { throw "Something is already listening on $ApiUrl. Stop the publisher you started yourself (Ctrl+C) before running this script." }
+if ((Get-GroupMemberCount) -gt 0) { throw "Consumer group $group has active members. Stop the consumers you started yourself (Ctrl+C) before running this script; a killed consumer stays a member for up to 45 seconds." }
 if (Test-Path $logDir) { Remove-Item -Recurse -Force $logDir }
 New-Item -ItemType Directory -Force -Path $logDir, $evidenceDir | Out-Null
 

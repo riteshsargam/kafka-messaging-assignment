@@ -54,6 +54,12 @@ function Get-Lag {
     return $lag
 }
 
+function Get-GroupMemberCount {
+    $ErrorActionPreference = 'Continue'
+    $output = docker exec $kafkaContainer /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group messages-consumer --members 2>&1
+    return @($output | Where-Object { "$_".Trim() -match '^messages-consumer\s' }).Count
+}
+
 function Start-App([string] $Dll, [hashtable] $Environment) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = 'dotnet'
@@ -76,6 +82,12 @@ function Receive-Responses([switch] $Wait) {
         $script:pending.RemoveAt($i)
     }
 }
+
+# Instances started by hand would share the port and the consumer group with the instances this script starts.
+$probe = New-Object System.Net.Http.HttpClient
+try { [void] $probe.GetAsync("$ApiUrl/health").GetAwaiter().GetResult(); $apiInUse = $true } catch { $apiInUse = $false } finally { $probe.Dispose() }
+if ($apiInUse) { throw "Something is already listening on $ApiUrl. Stop the publisher you started yourself (Ctrl+C) before running this script." }
+if ((Get-GroupMemberCount) -gt 0) { throw 'Consumer group messages-consumer has active members. Stop the consumers you started yourself (Ctrl+C) before running this script; a killed consumer stays a member for up to 45 seconds.' }
 
 if (Test-Path $logDir) { Remove-Item -Recurse -Force $logDir }
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
