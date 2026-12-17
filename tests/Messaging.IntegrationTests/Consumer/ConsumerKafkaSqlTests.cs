@@ -424,6 +424,25 @@ public sealed class ConsumerKafkaSqlTests(InfrastructureFixture infrastructure) 
     }
 
     [Fact]
+    public async Task DeadLetterTopicDeletedWhileRunning_IsRecreatedAndThePoisonMessageIsNotLost()
+    {
+        var (topic, group) = await NewTopicAndGroupAsync("con-dlt-gone");
+        await using var consumer = await ConsumerHost.StartAsync(Infrastructure, topic, group);
+        await Eventually.UntilAsync(() => Infrastructure.GetTopicMetadata($"{topic}.dlt") is not null, "the dead-letter topic exists");
+        await Infrastructure.DeleteTopicAsync($"{topic}.dlt");
+
+        await Infrastructure.ProduceAsync(topic, "poison", Encoding.UTF8.GetBytes("{ this is not json"));
+
+        await Eventually.UntilAsync(
+            () => Infrastructure.GetTopicMetadata($"{topic}.dlt") is not null,
+            "the consumer recreated the dead-letter topic",
+            TimeSpan.FromSeconds(90));
+        var deadLetters = await Infrastructure.ReadTopicAsync($"{topic}.dlt", expectedCount: 1, TimeSpan.FromSeconds(90));
+        Assert.Single(deadLetters);
+        await WaitForNoLagAsync(group, topic);
+    }
+
+    [Fact]
     public async Task OffsetsResetToEarliest_EverythingIsReprocessedWithoutNewRows()
     {
         var (topic, group) = await NewTopicAndGroupAsync("con-reset");

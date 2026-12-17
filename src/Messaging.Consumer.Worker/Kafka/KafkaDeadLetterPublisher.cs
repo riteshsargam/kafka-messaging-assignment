@@ -35,18 +35,21 @@ public sealed class KafkaDeadLetterPublisher : IDeadLetterPublisher, IDisposable
     private const int MaxReasonLength = 2000;
 
     private readonly IProducer<string?, byte[]?> _producer;
+    private readonly IDeadLetterTopicInitializer _topicInitializer;
     private readonly KafkaConsumerOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<KafkaDeadLetterPublisher> _logger;
 
     public KafkaDeadLetterPublisher(
         IProducer<string?, byte[]?> producer,
+        IDeadLetterTopicInitializer topicInitializer,
         IOptions<KafkaConsumerOptions> options,
         TimeProvider timeProvider,
         ILogger<KafkaDeadLetterPublisher> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
         _producer = producer;
+        _topicInitializer = topicInitializer;
         _options = options.Value;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -76,10 +79,20 @@ public sealed class KafkaDeadLetterPublisher : IDeadLetterPublisher, IDisposable
         headers.Add(DeadLetterHeaderNames.ConsumerGroup, Utf8(_options.GroupId));
         headers.Add(DeadLetterHeaderNames.FailedAtUtc, Utf8(_timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)));
 
-        var delivery = await _producer.ProduceAsync(
-            _options.DeadLetter.Topic,
-            new Message<string?, byte[]?> { Key = message.Key, Value = message.Value, Headers = headers },
-            cancellationToken);
+        DeliveryResult<string?, byte[]?> delivery;
+        try
+        {
+            delivery = await _producer.ProduceAsync(
+                _options.DeadLetter.Topic,
+                new Message<string?, byte[]?> { Key = message.Key, Value = message.Value, Headers = headers },
+                cancellationToken);
+        }
+        catch (ProduceException<string?, byte[]?>)
+        {
+            // The topic may be gone (broker recreated); verifying it is cheap and idempotent, so the caller's retry can succeed.
+            await TryRecreateTopicAsync(cancellationToken);
+            throw;
+        }
 
         _logger.LogWarning(
             "Moved the message at {KafkaPosition} to dead-letter topic {DeadLetterTopic} partition {DeadLetterPartition} at offset {DeadLetterOffset}. Reason: {DeadLetterReason}",
@@ -91,6 +104,18 @@ public sealed class KafkaDeadLetterPublisher : IDeadLetterPublisher, IDisposable
     }
 
     public void Dispose() => _producer.Flush(TimeSpan.FromMilliseconds(_options.DeadLetter.MessageTimeoutMs));
+
+    private async Task TryRecreateTopicAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _topicInitializer.EnsureTopicExistsAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Could not verify the dead-letter topic {DeadLetterTopic} after a failed publish", _options.DeadLetter.Topic);
+        }
+    }
 
     private static byte[] Utf8(string value) => Encoding.UTF8.GetBytes(value);
 }

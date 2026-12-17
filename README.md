@@ -309,6 +309,7 @@ invalid value stops the application immediately with a message that names the ke
 | `Kafka:Admin:RequestTimeoutMs` | `10000` | Topic creation timeout |
 | `Kafka:Admin:RetryInitialDelayMs` / `RetryMaxDelayMs` | `1000` / `30000` | Topic creation retry backoff |
 | `Kafka:Admin:HealthCheckTimeoutMs` | `3000` | `/health` metadata timeout |
+| `Kafka:Admin:TopicCheckIntervalMs` | `30000` | How often the topic is verified and recreated if it disappeared (for example after `docker compose down` / `up`) |
 | `MessageValidation:MaxContentLength` | `4000` | 1-4000 (database column size) |
 | `MessageValidation:MaxRequestBodyBytes` | `65536` | Kestrel request body limit |
 | `Idempotency:Enabled` / `ExpirationMinutes` / `MaxKeyLength` | `true` / `60` / `100` | `Idempotency-Key` support |

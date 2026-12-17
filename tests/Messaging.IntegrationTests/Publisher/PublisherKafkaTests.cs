@@ -83,6 +83,28 @@ public sealed class PublisherKafkaTests(InfrastructureFixture infrastructure) : 
     }
 
     [Fact]
+    public async Task TopicDeletedWhileRunning_IsRecreatedAndPublishingRecoversWithoutRestart()
+    {
+        var topic = UniqueName("pub-recreate");
+        await using var api = new PublisherApplication(
+            Infrastructure.BootstrapServers,
+            topic,
+            new Dictionary<string, string?> { ["Kafka:Admin:TopicCheckIntervalMs"] = "1000" });
+        await WaitUntilHealthyAsync(api);
+        await Infrastructure.DeleteTopicAsync(topic);
+
+        await Eventually.UntilAsync(
+            async () =>
+            {
+                using var response = await api.PostAsync("after the topic was deleted", "order-service");
+                return response.StatusCode;
+            },
+            status => status == HttpStatusCode.Accepted,
+            "the publisher recreated the deleted topic and accepts messages again",
+            TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
     public async Task PostMessages_SameSender_AlwaysLandOnTheSamePartitionWhileSendersSpread()
     {
         var topic = UniqueName("pub-partitioning");

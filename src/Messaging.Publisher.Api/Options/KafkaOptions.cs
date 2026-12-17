@@ -100,4 +100,8 @@ public sealed class KafkaAdminOptions
 
     [Range(500, 30_000)]
     public int HealthCheckTimeoutMs { get; set; } = 3_000;
+
+    /// <summary>How often the topic is verified (and recreated when missing) after it was created at startup.</summary>
+    [Range(1000, 3_600_000)]
+    public int TopicCheckIntervalMs { get; set; } = 30_000;
 }

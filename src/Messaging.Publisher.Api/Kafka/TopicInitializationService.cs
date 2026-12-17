@@ -26,13 +26,30 @@ public sealed class TopicInitializationService(
 
         var delay = TimeSpan.FromMilliseconds(kafka.Admin.RetryInitialDelayMs);
         var maxDelay = TimeSpan.FromMilliseconds(kafka.Admin.RetryMaxDelayMs);
+        var recheckInterval = TimeSpan.FromMilliseconds(kafka.Admin.TopicCheckIntervalMs);
 
+        // After the first success the topic is re-checked periodically: it is gone after the broker was recreated
+        // (for example "docker compose down" and "up"), and the publisher would otherwise answer 503 until restarted.
+        var topicVerified = false;
         for (var attempt = 1; !stoppingToken.IsCancellationRequested; attempt++)
         {
             try
             {
-                await topicManager.EnsureTopicExistsAsync();
-                return;
+                await topicManager.EnsureTopicExistsAsync(isRecheck: topicVerified);
+                topicVerified = true;
+                attempt = 0;
+                delay = TimeSpan.FromMilliseconds(kafka.Admin.RetryInitialDelayMs);
+
+                try
+                {
+                    await Task.Delay(recheckInterval, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                continue;
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

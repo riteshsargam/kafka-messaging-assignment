@@ -74,9 +74,25 @@ public sealed class KafkaDeadLetterPublisherTests
             CreatePublisher().PublishAsync(TestRecords.Consumed(null), "reason", null, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task PublishAsync_WhenTopicIsMissing_RecreatesTheTopicAndRethrows()
+    {
+        _producer
+            .Setup(p => p.ProduceAsync(It.IsAny<string>(), It.IsAny<Message<string?, byte[]?>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProduceException<string?, byte[]?>(new Error(ErrorCode.UnknownTopicOrPart), new DeliveryResult<string?, byte[]?>()));
+
+        await Assert.ThrowsAsync<ProduceException<string?, byte[]?>>(() =>
+            CreatePublisher().PublishAsync(TestRecords.Consumed(null), "reason", null, CancellationToken.None));
+
+        _topicInitializer.Verify(i => i.EnsureTopicExistsAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private readonly Mock<IDeadLetterTopicInitializer> _topicInitializer = new();
+
     private KafkaDeadLetterPublisher CreatePublisher() =>
         new(
             _producer.Object,
+            _topicInitializer.Object,
             MsOptions.Create(new KafkaConsumerOptions { GroupId = "messages-consumer", DeadLetter = new DeadLetterOptions { Topic = "messages.dlt" } }),
             new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 7, 0, 0, TimeSpan.Zero)),
             NullLogger<KafkaDeadLetterPublisher>.Instance);

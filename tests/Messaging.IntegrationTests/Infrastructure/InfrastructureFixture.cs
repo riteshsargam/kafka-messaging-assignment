@@ -187,6 +187,12 @@ public sealed partial class InfrastructureFixture : IAsyncLifetime
         await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = partitions, ReplicationFactor = 1 }]);
     }
 
+    public async Task DeleteTopicAsync(string topic)
+    {
+        using var admin = CreateAdminClient();
+        await admin.DeleteTopicsAsync([topic]);
+    }
+
     public TopicMetadata? GetTopicMetadata(string topic)
     {
         using var admin = CreateAdminClient();

@@ -16,7 +16,8 @@ public enum TopicProvisioningResult
 public sealed class KafkaTopicManager(IAdminClient adminClient, IOptions<KafkaOptions> options, ILogger<KafkaTopicManager> logger)
 {
     /// <exception cref="KafkaException">Kafka is unreachable or rejected the request.</exception>
-    public async Task<TopicProvisioningResult> EnsureTopicExistsAsync()
+    /// <param name="isRecheck">True for the periodic verification; an existing topic is then only logged at debug level.</param>
+    public async Task<TopicProvisioningResult> EnsureTopicExistsAsync(bool isRecheck = false)
     {
         var kafka = options.Value;
         var topic = kafka.Topic;
@@ -49,6 +50,12 @@ public sealed class KafkaTopicManager(IAdminClient adminClient, IOptions<KafkaOp
         }
         catch (CreateTopicsException ex) when (ex.Results.TrueForAll(r => r.Error.Code is ErrorCode.NoError or ErrorCode.TopicAlreadyExists))
         {
+            if (isRecheck)
+            {
+                logger.LogDebug("Kafka topic {KafkaTopic} still exists", topic.Name);
+                return TopicProvisioningResult.AlreadyExists;
+            }
+
             var actualPartitions = GetPartitionCount(topic.Name, TimeSpan.FromMilliseconds(kafka.Admin.RequestTimeoutMs));
             if (actualPartitions is not null && actualPartitions != topic.Partitions)
             {
