@@ -63,7 +63,8 @@ More detail: [docs/Architecture.md](docs/Architecture.md) (design and diagrams) 
 │   ├── Initialize-LocalEnvironment.ps1  # Creates .env with random passwords + the consumer's user secret
 │   ├── Invoke-E2EScenarios.ps1          # End-to-end and failure scenarios against the real apps; writes evidence
 │   ├── Invoke-SoakTest.ps1              # Continuous traffic for a fixed time (NFT-04); writes evidence
-│   └── Export-TestResults.ps1           # Converts the TRX files of a test run into docs/evidence/Test-Results.md
+│   ├── Export-TestResults.ps1           # Converts the TRX files of a test run into docs/evidence/Test-Results.md
+│   └── Demo-Helpers.ps1                 # Short commands for a live demo (Send-Message, Show-Rows, Show-Lag, Reset-Demo, ...)
 ├── docs/                             # Architecture, concepts, research document, test cases, coverage, evidence
 ├── postman/                          # Postman collection: requests plus automated tests for the API (Newman)
 ├── docker-compose.yml                # Kafka (KRaft), SQL Server, database initialization, optional Kafka UI
@@ -400,6 +401,11 @@ docker exec kafka-messaging-kafka /opt/kafka/bin/kafka-consumer-groups.sh --boot
 To see the failure handling, stop and start the containers while sending requests (`docker stop
 kafka-messaging-sqlserver`, `docker stop kafka-messaging-kafka`). `scripts/Invoke-E2EScenarios.ps1` automates
 these scenarios and records the results (section 11).
+
+For a live demonstration, `scripts/Demo-Helpers.ps1` wraps these commands in short functions. Load it once per
+terminal with `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; . .\scripts\Demo-Helpers.ps1`
+(note the leading dot). `Reset-Demo` then deletes both topics and the consumer group and empties `dbo.Messages`,
+and it refuses to run while the publisher or a consumer is running.
 
 ## 11. Running the tests
 
